@@ -72,6 +72,8 @@ def main(src=None, clock=None, sleep=time.sleep) -> int:
         log(f"報價存檔準備失敗（提醒照常）：{type(ex).__name__}: {redact(ex)}")
     last_quotes = 0
     last_quotes_payload = None
+    quote_fails = 0
+    quote_skip_until = 0
 
     # 等開盤
     open_sec = hm(cfg.t_open) * 60
@@ -129,11 +131,16 @@ def main(src=None, clock=None, sleep=time.sleep) -> int:
         if t - last_board >= cfg.board_push_sec:
             live.push(snapshot(eng, "盤中", {"usage": src.usage() if t % 600 < 60 else None}), last_quotes_payload)
             last_board = t
-        if quotes_ready and t - last_quotes >= QUOTES_EVERY_SEC:
-            last_quotes_payload = _safe_quotes(src, today, "盤中", log) or last_quotes_payload
-            if last_quotes_payload is not None:
-                live.push(snapshot(eng, "盤中", {"usage": src.usage() if t % 600 < 60 else None}), last_quotes_payload)
+        if quotes_ready and t >= quote_skip_until and t - last_quotes >= QUOTES_EVERY_SEC:
+            payload = _safe_quotes(src, today, "盤中", log)
             last_quotes = t
+            if payload is None:
+                quote_fails += 1
+                quote_skip_until = t + min(600, QUOTES_EVERY_SEC * quote_fails)
+            else:
+                quote_fails = 0
+                last_quotes_payload = payload
+                live.push(snapshot(eng, "盤中", {"usage": src.usage() if t % 600 < 60 else None}), last_quotes_payload)
         # 睡到下一個 15 秒整點再多 1 秒，確保跨 5 分鐘時抓到的是新的一根
         now = clock()
         nxt = (tod(now) // cfg.poll_sec + 1) * cfg.poll_sec + 1
@@ -151,11 +158,12 @@ def main(src=None, clock=None, sleep=time.sleep) -> int:
     live.push(snapshot(eng, "已收盤", {"usage": src.usage()}), last_quotes_payload)
     notifier.send(f"當沖提醒收盤整理 {date}｜帳戶模擬 {s['帳戶模擬']['淨損益']:+,} 元", text)
     # 收盤整理先送出，再等到 13:31 存收盤價，避免通知被拖到收盤後。
-    close_sec = hm("13:31") * 60
-    while tod(clock()) < close_sec:
-        sleep(1)
+    # 報價商品檔沒準備好就不必空等。收盤存檔時提醒已結束，不再套用 180 MB 保留額。
     if quotes_ready:
-        close_payload = _safe_quotes(src, today, "收盤", log)
+        close_sec = hm("13:31") * 60
+        while tod(clock()) < close_sec:
+            sleep(1)
+        close_payload = _safe_quotes(src, today, "收盤", log, reserve=0)
         if close_payload is not None:
             last_quotes_payload = close_payload
             try:
@@ -167,11 +175,12 @@ def main(src=None, clock=None, sleep=time.sleep) -> int:
     return 0
 
 
-def _safe_quotes(src, today, phase: str, log):
+def _safe_quotes(src, today, phase: str, log, reserve=None):
     """全市場報價存檔。任何失敗都只記一筆，不往外丟。"""
     try:
         if hasattr(src, "usage_raw"):
-            ok, why = traffic_allows(src.usage_raw())
+            kw = {} if reserve is None else {"reserve": reserve}
+            ok, why = traffic_allows(src.usage_raw(), **kw)
             if not ok:
                 log(f"報價存檔略過：{why}")
                 return None

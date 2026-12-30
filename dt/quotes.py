@@ -1,6 +1,6 @@
 """全市場普通股與 ETF 報價存檔。失敗不得影響提醒。"""
 from __future__ import annotations
-import json, os, time
+import json, os, re, time
 from datetime import datetime, timedelta, timezone
 
 TW = timezone(timedelta(hours=8))
@@ -12,6 +12,8 @@ EST_DUMP_BYTES = 2_500_000
 QUOTES_EVERY_SEC = 120
 SNAP_BATCH = 450
 SNAP_TIMEOUT_MS = 8000
+QUOTES_BUDGET_SEC = 12
+_ETF = re.compile(r"^00[0-9]{2,4}[A-Z]?$")
 
 
 def taipei_now() -> str:
@@ -19,16 +21,17 @@ def taipei_now() -> str:
 
 
 def is_quote_code(code: str) -> bool:
-    """普通股四碼，以及 00 開頭的 ETF（含 006208 這類六碼）。"""
-    if not code or not code.isdigit():
+    """普通股四碼，以及 ETF。ETF 可帶尾碼字母，例如 00631L、00679B、00981A。"""
+    if not code:
         return False
-    if len(code) == 4:
+    code = str(code).strip().upper()
+    if re.fullmatch(r"\d{4}", code) and not code.startswith("00"):
         return True
-    return code.startswith("00") and len(code) in (5, 6)
+    return bool(_ETF.fullmatch(code))
 
 
 def kind_of(code: str) -> str:
-    return "ETF" if code.startswith("00") else "股票"
+    return "ETF" if str(code).upper().startswith("00") else "股票"
 
 
 def row_from_snap(code: str, name: str, snap: dict, kind: str) -> dict:
@@ -59,17 +62,27 @@ def build_payload(rows: list, indices: dict, phase: str, updated: str | None = N
     }
 
 
+def remaining_bytes(usage) -> int:
+    """Shioaji 1.8.1 的 UsageOut 有 remaining_bytes；沒有就用 limit_bytes - bytes。"""
+    remain = getattr(usage, "remaining_bytes", None)
+    if remain is not None:
+        return int(remain)
+    return int(usage.limit_bytes) - int(usage.bytes)
+
+
 def traffic_allows(usage, reserve: int = RESERVE_BYTES, est: int = EST_DUMP_BYTES) -> tuple[bool, str]:
-    """usage 需有 remaining_bytes／limit_bytes。查不到就跳過存檔，提醒照跑。"""
+    """usage 需有 remaining_bytes，或至少有 limit_bytes 與 bytes。查不到就跳過存檔。"""
     try:
-        remain = int(usage.remaining_bytes)
+        remain = remaining_bytes(usage)
         limit = int(getattr(usage, "limit_bytes", 0) or 0)
     except Exception as ex:
         return False, f"流量查不到：{ex}"
-    if remain - est < reserve:
-        return False, f"剩餘流量 {remain/1e6:.1f} MB，低於提醒保留額，這次不存全市場報價"
-    if limit and remain < est:
+    if remain < est:
         return False, "剩餘流量不夠這次全市場快照"
+    if reserve and remain - est < reserve:
+        return False, f"剩餘流量 {remain/1e6:.1f} MB，低於提醒保留額，這次不存全市場報價"
+    if limit and remain <= 0:
+        return False, "今日流量已用完"
     return True, ""
 
 

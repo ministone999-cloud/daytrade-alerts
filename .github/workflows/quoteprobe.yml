@@ -1,0 +1,32 @@
+name: 暫時全市場快照實測
+
+on:
+  push:
+    branches:
+      - cursor/market-quotes-archive-edc9
+    paths:
+      - ".github/workflows/quoteprobe.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: 只抓一次全市場快照（不下單、不通知）
+        env:
+          TZ: Asia/Taipei
+          SJ_API_KEY: ${{ secrets.SJ_API_KEY }}
+          SJ_SECRET_KEY: ${{ secrets.SJ_SECRET_KEY }}
+        run: |
+          set -o pipefail
+          python -u -m dt.quoteprobe 2>&1 | python -u -m dt.logfilter
+          exit ${PIPESTATUS[0]}

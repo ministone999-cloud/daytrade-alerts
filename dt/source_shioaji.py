@@ -167,7 +167,7 @@ class SjSource:
 
     def poll_market_quotes(self, today: Optional[dt.date] = None):
         """全市場快照。單次最多 450 檔，低於官方上限 500。"""
-        from .quotes import SNAP_BATCH, SNAP_TIMEOUT_MS, row_from_snap
+        from .quotes import QUOTES_BUDGET_SEC, SNAP_BATCH, SNAP_TIMEOUT_MS, row_from_snap
         items = list(self.quote_contracts.items())
         extra = []
         if self.idx_tse is not None:
@@ -176,9 +176,13 @@ class SjSource:
             extra.append((IDX_OTC, self.idx_otc, "櫃買", "指數"))
         packed = [(code, c, name, kind) for code, (c, name, kind) in items] + extra
         rows, indices = [], {}
+        deadline = time.time() + QUOTES_BUDGET_SEC
         for i in range(0, len(packed), SNAP_BATCH):
+            left_ms = int((deadline - time.time()) * 1000)
+            if left_ms < 500:
+                raise TimeoutError("全市場快照超過時間上限")
             chunk = packed[i:i + SNAP_BATCH]
-            res = self.api.snapshots([x[1] for x in chunk], timeout=SNAP_TIMEOUT_MS)
+            res = self.api.snapshots([x[1] for x in chunk], timeout=min(SNAP_TIMEOUT_MS, left_ms))
             self.calls += 1
             by_code = {str(_get(r, "code", "")): r for r in res}
             for code, _c, name, kind in chunk:
