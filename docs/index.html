@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>當沖提醒看板</title>
+<style>
+:root{--bg:#f6f1e7;--card:#fffdf8;--ink:#2b2622;--mute:#8a8178;--line:#e5dccb;--up:#c8372d;--dn:#1f8a4c;--warn:#b7791f;--chip:#efe7d6}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif}
+.wrap{max-width:1080px;margin:0 auto;padding:16px 14px 60px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 14px;margin-bottom:12px}
+h1{font-size:20px;margin:0;letter-spacing:.5px}
+.sub{color:var(--mute);font-size:13px}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12.5px;font-weight:600;background:var(--chip)}
+.pill.up{background:var(--up);color:#fff}.pill.dn{background:var(--dn);color:#fff}.pill.warn{background:#f7e3b5;color:#7a4f0a}
+.stale{background:#fbe9e7;border:1px solid #f0b8b1;color:#8c2a22;border-radius:10px;padding:8px 12px;margin:8px 0;font-size:13.5px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px}
+.regime{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+.regime b{font-size:17px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px}
+.tile .k{color:var(--mute);font-size:12.5px}.tile .v{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
+.tile .d{font-size:12.5px;color:var(--mute)}
+h2{font-size:15px;margin:18px 2px 8px;display:flex;gap:8px;align-items:center}
+h2 small{color:var(--mute);font-weight:400}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(236px,1fr));gap:10px}
+.cell{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;cursor:pointer;transition:box-shadow .15s}
+.cell:hover{box-shadow:0 2px 10px rgba(80,60,20,.10)}
+.cell.open{grid-column:1/-1;cursor:default}
+.top{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.nm{font-weight:700}.nm span{color:var(--mute);font-weight:400;font-size:12.5px;margin-left:4px}
+.px{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.2;margin-top:2px}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.tags{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}
+.tag{font-size:11.5px;background:var(--chip);border-radius:6px;padding:1px 6px}
+.st{font-size:12.5px;color:var(--mute)}
+.rbar{position:relative;height:8px;border-radius:4px;margin:8px 0 2px;background:linear-gradient(90deg,#cfe8d8 0 40%,#f4d5d1 40% 100%)}
+.rbar i{position:absolute;top:-3px;width:4px;height:14px;border-radius:2px;background:var(--ink);transform:translateX(-2px)}
+.rbar:after{content:"";position:absolute;left:40%;top:-2px;height:12px;border-left:1px dashed #9b9182}
+.rlab{display:flex;justify-content:space-between;font-size:11px;color:var(--mute)}
+.detail{display:none;margin-top:10px;border-top:1px dashed var(--line);padding-top:10px}
+.cell.open .detail{display:block}
+.cols{display:grid;grid-template-columns:minmax(200px,260px) 1fr;gap:14px}
+@media(max-width:640px){.cols{grid-template-columns:1fr}}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+td{padding:3px 6px;border-bottom:1px solid var(--line);font-size:13.5px}
+td.r{text-align:right;font-weight:600}
+.ind{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:6px;margin-bottom:8px}
+.ind div{background:var(--chip);border-radius:8px;padding:4px 8px;font-size:12px;color:var(--mute)}
+.ind b{display:block;color:var(--ink);font-size:14px}
+.why{font-size:13px;margin:4px 0}.why.bad{color:#8c2a22}.why.warn{color:#7a4f0a}
+.one{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px;background:#fffaf0}
+.empty{color:var(--mute);padding:14px;text-align:center;border:1px dashed var(--line);border-radius:14px}
+footer{color:var(--mute);font-size:12.5px;margin-top:22px}
+button.more{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:5px 12px;margin-top:8px;cursor:pointer;color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>當沖提醒看板</h1>
+  <span class="pill" id="phase">讀取中</span>
+  <span class="sub" id="meta"></span>
+</header>
+<div id="stale"></div>
+<div class="panel regime" id="regime"></div>
+<div class="tiles" id="tiles"></div>
+<div id="sections"></div>
+<footer>只提醒、不下單。所有輸贏都是「每筆一張」的紙上模擬，不等於帳戶損益；提醒是紀律檢查，不是叫妳一定要下單。<br><span id="cov"></span></footer>
+</div>
+<script>
+const MAIN=["ORB","FVG","跌破今日低點","區間跌破"];
+const open=new Set(), limits={};
+const q=new URLSearchParams(location.search);
+function srcUrl(){
+  if(q.get("src")) return {url:q.get("src"),raw:false};
+  let repo=q.get("repo");
+  if(!repo){const o=location.hostname.split(".")[0], r=location.pathname.split("/").filter(Boolean)[0]; repo=o+"/"+r;}
+  return {url:`https://api.github.com/repos/${repo}/contents/live.json?ref=live&t=${Date.now()}`,raw:true};
+}
+const pct=(x,d=2,s=true)=>x==null?"N/A":((s&&x>0?"+":"")+(x*100).toFixed(d)+"%");
+const num=(x,d=2)=>x==null?"N/A":Number(x).toFixed(d);
+const money=x=>x==null?"—":((x>0?"+":"")+Math.round(x).toLocaleString());
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function pnlClass(x){return x>0?"up":x<0?"dn":""}
+function rbar(r){const p=Math.max(0,Math.min(100,(r+1)/2.5*100));
+  return `<div class="rbar"><i style="left:${p}%"></i></div><div class="rlab"><span>-1R 停損</span><span class="${pnlClass(r)}">${r>0?"+":""}${num(r)}R</span><span>+1.5R 停利</span></div>`}
+function statusLine(a){
+  if(a.status==="持有") return `紙上持有中｜進 ${a.entry}・損 ${a.stop}・利 ${a.target}`;
+  if(a.status==="已出場") return `${a.outcome}${a.outcome.includes("結算")?"":" "+a.exit_time?.slice(0,5)}｜淨 <b class="${pnlClass(a.net)}">${money(a.net)}</b> 元`;
+  return esc(a.outcome||a.status);
+}
+function ladder(a){
+  let rows=[["停利（1.5R）",a.target],["進場參考",a.entry],["停損",a.stop]]; if(a.side==="空") rows.reverse();
+  return `<table>${rows.map(([k,v])=>`<tr><td>${k}</td><td class="r">${v??"—"}</td></tr>`).join("")}
+  <tr><td>被突破的價位</td><td class="r">${a.level}</td></tr><tr><td>漲停／跌停</td><td class="r">${a.limit_up}／${a.limit_down}</td></tr></table>`}
+function oneDetail(a){
+  const i=a.ind||{};
+  return `<div class="one"><div class="top"><b>${esc(a.kind)}・做${a.side}</b><span class="pill ${a.verdict==="可提醒"?"warn":""}">${a.notify?"已通知":a.verdict}</span></div>
+  <div class="st">${a.sig_time} 收 ${a.sig_close}，${esc(a.note)}｜鎖定 ${a.locked_at}（延遲 ${a.delay_sec} 秒）</div>
+  <div class="cols" style="margin-top:8px"><div>${ladder(a)}</div><div>
+  <div class="ind"><div>RSI<b>${num(i.rsi,0)}</b></div><div>淨風報比<b>${num(a.net_rr)}</b></div><div>量比<b>${num(i.vol_ratio)}</b></div>
+  <div>ATR<b>${pct(i.atr_pct,1,false)}</b></div><div>成本佔比<b>${pct(a.cost_ratio,0,false)}</b></div><div>rs<b>${pct(i.rs)}</b></div>
+  <div>距均價<b>${pct(i.vwap_dev)}</b></div><div>一張停損<b>${a.stop_amt!=null?a.stop_amt.toLocaleString():"—"}</b></div></div>
+  ${(a.blocked||[]).map(x=>`<div class="why bad">擋下：${esc(x)}</div>`).join("")}
+  ${(a.warns||[]).map(x=>`<div class="why warn">留意：${esc(x)}</div>`).join("")}
+  ${(a.notes||[]).map(x=>`<div class="why warn">警示：${esc(x)}</div>`).join("")}
+  <div class="why">${statusLine(a)}${a.status==="已出場"?`（進 ${a.entry} → 出 ${a.exit}，毛 ${money(a.gross)}、成本 ${a.cost}）`:""}</div>
+  <div class="st">${esc(a.winrate)}</div></div></div></div>`}
+function cell(group){
+  const a=group[0], key=a.code+a.side+a.section, isOpen=open.has(key);
+  const tags=[...new Set(group.flatMap(x=>x.tags||[x.kind]))];
+  const ok=group.some(x=>x.verdict==="可提醒"), live=group.find(x=>x.status==="持有")||a;
+  const dir=(live.price??a.entry)-(a.ref||a.entry);
+  return `<div class="cell ${isOpen?"open":""}" data-key="${key}">
+  <div class="top"><div class="nm">${esc(a.name)}<span>${a.code}</span></div>
+  <span class="pill ${a.side==="多"?"up":"dn"}">做${a.side}</span></div>
+  <div class="tags">${tags.map(t=>`<span class="tag">${esc(t)}</span>`).join("")}${ok&&!a.notify?`<span class="tag" style="background:#f7e3b5">可提醒</span>`:""}</div>
+  <div class="px ${pnlClass(dir)}">${live.price??a.entry}<span style="font-size:13px;font-weight:600;margin-left:6px">${a.ref?pct(dir/a.ref):""}</span></div>
+  ${live.status!=="失效"&&live.stop_amt?rbar(live.r_now||0):""}
+  <div class="st">${statusLine(live)}</div>
+  ${!ok&&a.blocked?.length?`<div class="st">擋下：${esc(a.blocked[0])}</div>`:""}
+  <div class="detail">${isOpen?group.map(oneDetail).join(""):""}</div></div>`}
+function section(id,title,hint,list){
+  const groups={}; list.forEach(a=>{a.section=id;(groups[a.code+a.side]??=[]).push(a)});
+  const arr=Object.values(groups).sort((x,y)=>y[y.length-1].id.localeCompare(x[x.length-1].id));
+  const lim=limits[id]||24, shown=arr.slice(0,lim);
+  return `<h2>${title}<small>${arr.length} 檔｜${hint}</small></h2>`+
+   (arr.length?`<div class="grid">${shown.map(cell).join("")}</div>${arr.length>lim?`<button class="more" data-more="${id}">再看 ${arr.length-lim} 檔</button>`:""}`:`<div class="empty">目前沒有</div>`)}
+function tile(k,s,d){const wr=s["勝率"]==null?"—":Math.round(s["勝率"]*100)+"%";
+  return `<div class="tile"><div class="k">${k}</div><div class="v ${pnlClass(s["淨損益"])}">${money(s["淨損益"])}</div>
+  <div class="d">${s["提醒數"]} 筆・賺 ${s["賺"]} 賠 ${s["賠"]}・勝率 ${wr}<br>${d}</div></div>`}
+let last=null;
+function render(d){
+  last=d;
+  document.getElementById("phase").textContent=d.phase;
+  document.getElementById("meta").textContent=`${d.date}　資料時間 ${d.updated.slice(11)}`;
+  const age=(Date.now()-new Date(d.updated.replace(" ","T")+"+08:00"))/1000;
+  document.getElementById("stale").innerHTML=(d.phase==="盤中"&&age>240)?`<div class="stale">⚠ 資料已經 ${Math.round(age/60)} 分鐘沒更新，不要照舊提醒操作。</div>`:"";
+  const r=d.regime, cls=r.side==="偏多"?"up":r.side==="偏空"?"dn":"";
+  document.getElementById("regime").innerHTML=`<span class="pill ${cls}">大盤${r.side}</span><span>${esc(r.text)}</span>
+   <span class="sub">加權自開盤 ${pct(r.idx_chg)}・櫃買 ${pct(r.otc_chg)}・觀察池 漲 ${r.breadth["漲"]} 跌 ${r.breadth["跌"]}</span>
+   ${r.flips.length?`<span class="sub">翻邊：${r.flips.map(f=>f[0]+" 轉"+f[1]).join("、")}</span>`:""}
+   ${r.warn.map(w=>`<span class="pill warn">${esc(w)}</span>`).join("")}
+   <span class="sub">${r.side==="偏多"?"只推做多提醒，做空降觀察":r.side==="偏空"?"只推做空提醒，做多降觀察":"情境不明，先空手"}</span>`;
+  const s=d.summary;
+  document.getElementById("tiles").innerHTML=
+    tile("帳戶模擬（元）",s["帳戶模擬"],`最多 ${d.risk["一天最多"]} 筆、虧 ${d.risk["單日熔斷"].toLocaleString()} 熔斷`)+
+    tile("嚴格全做（元）",s["嚴格全做"],"所有已通知的提醒各做一張")+
+    tile("全部訊號含觀察（元）",s["全部訊號（含觀察）"],"沒過門檻的也算，拿來對照門檻有沒有用");
+  const al=d.alerts;
+  document.getElementById("sections").innerHTML=
+    section("n","已通知・鎖定區","條件全過、已推播，事後不改",al.filter(a=>a.notify||a.merged_into))+
+    section("m","主訊號・觀察區","ORB／FVG／跌破今日低點／區間跌破，沒過門檻",al.filter(a=>MAIN.includes(a.kind)&&!a.notify&&!a.merged_into))+
+    section("g","全市場突破格子","其餘七類突破，只顯示不推播",al.filter(a=>!MAIN.includes(a.kind)));
+  document.getElementById("cov").textContent=d.coverage+(d.usage?"｜"+d.usage:"");
+}
+document.addEventListener("click",e=>{
+  const m=e.target.closest("[data-more]"); if(m){limits[m.dataset.more]=(limits[m.dataset.more]||24)+48; render(last); return}
+  const c=e.target.closest(".cell"); if(!c||e.target.closest(".detail")) return;
+  const k=c.dataset.key; open.has(k)?open.delete(k):open.add(k); render(last);
+});
+async function load(){
+  const s=srcUrl();
+  try{
+    const r=await fetch(s.url,{headers:s.raw?{Accept:"application/vnd.github.raw+json"}:{},cache:"no-store"});
+    if(!r.ok) throw new Error(r.status);
+    render(await r.json());
+  }catch(err){
+    if(!last) document.getElementById("sections").innerHTML=`<div class="empty">還讀不到資料（${esc(err.message)}）。盤中程式第一次推送之後這裡才會有內容。</div>`;
+  }
+}
+load(); setInterval(load,75000);
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "capital": 100000,
+  "quota": 1000000,
+  "max_loss_per_trade": 2000,
+  "daily_stop": 3500,
+  "max_trades": 3,
+  "fee_discount": 0.28,
+  "universe_size": 200,
+  "poll_sec": 15,
+  "orb_stop": "level",
+  "notify_observe": false
+}
