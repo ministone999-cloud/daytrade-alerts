@@ -4,3 +4,4 @@ __pycache__/
 tests/_preview_live.json
 .env
 shioaji.log
+replay_out/
