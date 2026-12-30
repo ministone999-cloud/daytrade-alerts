@@ -5,14 +5,15 @@ from datetime import datetime, timedelta, timezone
 
 TW = timezone(timedelta(hours=8))
 
-# 提醒輪詢優先：剩餘流量低於保留額就不做全市場快照。
-RESERVE_BYTES = 180_000_000
-# 實測一次全市場快照約 7.1 MB。每 2 分鐘抓整天會超過每日約 500 MB 上限，所以改成每 10 分鐘。
-EST_DUMP_BYTES = 8_000_000
-QUOTES_EVERY_SEC = 600
+# 提醒輪詢優先：盤中依剩餘交易時間保留流量，不夠就不做全市場快照。
+# 乾淨實測：200 檔快照約 88,778 bytes，全市場快照 1,019,882 bytes。下面略留餘裕。
+EST_DUMP_BYTES = 1_100_000
+EST_ALERT_POLL_BYTES = 90_000
+QUOTES_EVERY_SEC = 120
 SNAP_BATCH = 450
 SNAP_TIMEOUT_MS = 8000
 QUOTES_BUDGET_SEC = 12
+ALERT_RESERVE_PAD = 1.25
 _ETF = re.compile(r"^00[0-9]{2,4}[A-Z]?$")
 
 
@@ -70,7 +71,25 @@ def remaining_bytes(usage) -> int:
     return int(usage.limit_bytes) - int(usage.bytes)
 
 
-def traffic_allows(usage, reserve: int = RESERVE_BYTES, est: int = EST_DUMP_BYTES) -> tuple[bool, str]:
+def quotes_interval_sec(cfg) -> int:
+    """config.json 的 quotes_interval_sec；沒寫就每 2 分鐘。最短 30 秒。"""
+    try:
+        v = int(getattr(cfg, "quotes_interval_sec", QUOTES_EVERY_SEC) or QUOTES_EVERY_SEC)
+    except Exception:
+        v = QUOTES_EVERY_SEC
+    return max(30, v)
+
+
+def alert_reserve_bytes(now_sec: int, poll_sec: int = 15, stop_sec: int | None = None,
+                        poll_bytes: int = EST_ALERT_POLL_BYTES) -> int:
+    """依距離 13:26 還剩幾次提醒輪詢，估算還要留給提醒的流量。收盤後為 0。"""
+    end = 13 * 3600 + 26 * 60 if stop_sec is None else int(stop_sec)
+    remain_sec = max(0, end - int(now_sec))
+    polls = remain_sec / max(1, int(poll_sec) or 15)
+    return int(polls * max(0, int(poll_bytes)) * ALERT_RESERVE_PAD)
+
+
+def traffic_allows(usage, reserve: int = 0, est: int = EST_DUMP_BYTES) -> tuple[bool, str]:
     """usage 需有 remaining_bytes，或至少有 limit_bytes 與 bytes。查不到就跳過存檔。"""
     try:
         remain = remaining_bytes(usage)

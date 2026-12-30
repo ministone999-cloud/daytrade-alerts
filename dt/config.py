@@ -48,6 +48,7 @@ class Cfg:
     # ── 執行 ──
     poll_sec: int = 15
     board_push_sec: int = 60
+    quotes_interval_sec: int = 120    # 全市場報價存檔間隔（秒）
     notify_observe: bool = False      # 觀察（沒過門檻）要不要也推播
 
     @classmethod

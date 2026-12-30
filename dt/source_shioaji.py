@@ -165,17 +165,31 @@ class SjSource:
         self._log(f"報價存檔商品 {len(out)} 檔（普通股與 ETF）")
         return len(out)
 
-    def poll_market_quotes(self, today: Optional[dt.date] = None):
-        """全市場快照。單次最多 450 檔，低於官方上限 500。"""
+    def poll_market_quotes(self, today: Optional[dt.date] = None, reused: Optional[dict] = None,
+                           reused_idx=None, reused_otc=None):
+        """全市場快照。單次最多 450 檔，低於官方上限 500。提醒剛抓到的觀察池可重用。"""
         from .quotes import QUOTES_BUDGET_SEC, SNAP_BATCH, SNAP_TIMEOUT_MS, row_from_snap
+        reused = reused or {}
         items = list(self.quote_contracts.items())
         extra = []
         if self.idx_tse is not None:
             extra.append((IDX_TSE, self.idx_tse, "加權", "指數"))
         if self.idx_otc is not None:
             extra.append((IDX_OTC, self.idx_otc, "櫃買", "指數"))
-        packed = [(code, c, name, kind) for code, (c, name, kind) in items] + extra
         rows, indices = [], {}
+        packed = []
+        for code, (c, name, kind) in items:
+            snap = reused.get(code)
+            if snap:
+                rows.append(row_from_snap(code, name, snap, kind))
+            else:
+                packed.append((code, c, name, kind))
+        for code, c, name, kind in extra:
+            snap = reused_idx if name == "加權" else reused_otc
+            if snap:
+                indices[name] = row_from_snap(code, name, snap, kind)
+            else:
+                packed.append((code, c, name, kind))
         deadline = time.time() + QUOTES_BUDGET_SEC
         for i in range(0, len(packed), SNAP_BATCH):
             left_ms = int((deadline - time.time()) * 1000)

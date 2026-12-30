@@ -12,7 +12,7 @@ from .config import Cfg, hm
 from .engine import Engine
 from .notify import Notifier, alert_subject, alert_text, exit_text, summary_text
 from .privacy import install_privacy_guards, redact
-from .quotes import QUOTES_EVERY_SEC, build_payload, traffic_allows, write_quotes_file
+from .quotes import alert_reserve_bytes, build_payload, quotes_interval_sec, traffic_allows, write_quotes_file
 
 TW = ZoneInfo("Asia/Taipei")
 
@@ -74,6 +74,7 @@ def main(src=None, clock=None, sleep=time.sleep) -> int:
     last_quotes_payload = None
     quote_fails = 0
     quote_skip_until = 0
+    quotes_every = quotes_interval_sec(cfg)
 
     # 等開盤
     open_sec = hm(cfg.t_open) * 60
@@ -131,12 +132,14 @@ def main(src=None, clock=None, sleep=time.sleep) -> int:
         if t - last_board >= cfg.board_push_sec:
             live.push(snapshot(eng, "盤中", {"usage": src.usage() if t % 600 < 60 else None}), last_quotes_payload)
             last_board = t
-        if quotes_ready and t >= quote_skip_until and t - last_quotes >= QUOTES_EVERY_SEC:
-            payload = _safe_quotes(src, today, "盤中", log)
+        if quotes_ready and t >= quote_skip_until and t - last_quotes >= quotes_every:
+            payload = _safe_quotes(src, today, "盤中", log,
+                                  reserve=alert_reserve_bytes(t, cfg.poll_sec, end_sec),
+                                  reused=snaps, reused_idx=idx, reused_otc=otc)
             last_quotes = t
             if payload is None:
                 quote_fails += 1
-                quote_skip_until = t + min(600, QUOTES_EVERY_SEC * quote_fails)
+                quote_skip_until = t + min(600, quotes_every * quote_fails)
             else:
                 quote_fails = 0
                 last_quotes_payload = payload
@@ -158,7 +161,7 @@ def main(src=None, clock=None, sleep=time.sleep) -> int:
     live.push(snapshot(eng, "已收盤", {"usage": src.usage()}), last_quotes_payload)
     notifier.send(f"當沖提醒收盤整理 {date}｜帳戶模擬 {s['帳戶模擬']['淨損益']:+,} 元", text)
     # 收盤整理先送出，再等到 13:31 存收盤價，避免通知被拖到收盤後。
-    # 報價商品檔沒準備好就不必空等。收盤存檔時提醒已結束，不再套用 180 MB 保留額。
+    # 報價商品檔沒準備好就不必空等。收盤存檔時提醒已結束，不再套用盤中保留額。
     if quotes_ready:
         close_sec = hm("13:31") * 60
         while tod(clock()) < close_sec:
@@ -175,7 +178,7 @@ def main(src=None, clock=None, sleep=time.sleep) -> int:
     return 0
 
 
-def _safe_quotes(src, today, phase: str, log, reserve=None):
+def _safe_quotes(src, today, phase: str, log, reserve=None, reused=None, reused_idx=None, reused_otc=None):
     """全市場報價存檔。任何失敗都只記一筆，不往外丟。"""
     try:
         if hasattr(src, "usage_raw"):
@@ -185,7 +188,10 @@ def _safe_quotes(src, today, phase: str, log, reserve=None):
                 log(f"報價存檔略過：{why}")
                 return None
         if hasattr(src, "poll_market_quotes"):
-            rows, indices = src.poll_market_quotes(today)
+            try:
+                rows, indices = src.poll_market_quotes(today, reused=reused, reused_idx=reused_idx, reused_otc=reused_otc)
+            except TypeError:
+                rows, indices = src.poll_market_quotes(today)
         elif hasattr(src, "poll_quotes"):
             rows, indices = src.poll_quotes(today)
         else:
