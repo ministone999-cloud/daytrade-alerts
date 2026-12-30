@@ -11,7 +11,7 @@ from .board import LivePusher, snapshot
 from .config import Cfg, hm
 from .engine import Engine
 from .notify import Notifier, alert_subject, alert_text, exit_text, summary_text
-from .privacy import install_redacting_stdio, redact
+from .privacy import install_privacy_guards, redact
 
 TW = ZoneInfo("Asia/Taipei")
 
@@ -26,7 +26,7 @@ def tod(now: dt.datetime) -> int:
 
 def main(src=None, clock=None, sleep=time.sleep) -> int:
     """src／clock／sleep 可以換成假的，方便離線把整個流程跑一遍。"""
-    install_redacting_stdio()
+    install_privacy_guards()
     cfg = Cfg.load()
     clock = clock or (lambda: dt.datetime.now(TW))
     now = clock()

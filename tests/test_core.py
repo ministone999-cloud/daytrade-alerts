@@ -8,7 +8,7 @@ from dt.setups import SetupState, detect
 from dt.ticks import add_ticks, round_tick, plan, settle, tick_size
 from dt.source_sim import make_syms, SimDay
 from dt.notify import alert_text, alert_subject, summary_text, exit_text, Notifier
-from dt.privacy import redact
+from dt.privacy import redact, sanitize_line
 from dt.source_shioaji import _same_day, ts_as_taipei_naive, IDX_TSE, IDX_OTC
 
 cfg = Cfg()
@@ -105,10 +105,42 @@ for seed in range(1, 7):
 # ── 個資遮蔽與 Shioaji 1.8 對照（不改交易規則）──
 ok("A123456789" not in redact("person_id='A123456789' username='王小明'"), "遮蔽身分證與帳號欄")
 ok("***" in redact("StockAccount(person_id='A123456789', username='Wang')"), "遮蔽帳戶 repr")
+leak = ("Response Code: 200 | Event Code: 18 | Info: #P2P/v:bcsolace01/XXXXXXXX/PYAPI/"
+        "A123456789/1230/143914/926767832/3.42.157.132/> | Event: Session Property modification ok")
+ok("A123456789" not in redact(leak), "P2P 列即使沒過濾也要遮身分證")
+ok(sanitize_line(leak) == "", "原生 Session 列整行丟棄")
+ok(sanitize_line("Response Code: 0 | Event Code: 0 | Info: host 'x' | Event: Session up") == "", "Session up 列丟棄")
+ok(sanitize_line("✅ 登入永豐（正式環境）") == "✅ 登入永豐（正式環境）", "程式自己的輸出要保留")
 ok(IDX_TSE == "IX0001" and IDX_OTC == "IX0043", "指數改用 1.7+ 交易所代碼")
 wall = ts_as_taipei_naive(1779114600000000000)
 ok(wall is not None and wall.hour == 14 and wall.minute == 30, "快照 ts 奈秒且為台北牆上時間")
 ok(_same_day(1779114600000000000, __import__("datetime").date(2026, 5, 18)), "快照日期用牆上時間判斷")
+wall2 = ts_as_taipei_naive(1798641000000000000)
+ok(wall2 is not None and wall2.isoformat(sep=" ") == "2026-12-30 14:30:00", "盤後定價 ts 解讀為台北 14:30")
+ok(_same_day(1798641000000000000, __import__("datetime").date(2026, 12, 30)), "盤後 14:30 仍算同一個交易日")
+ok(abs(38658130412 / (2140 * 18055407) - 1) < 0.01, "daily_quotes Volume 是股、Amount 是元")
 ntr = Notifier(lambda *_: None)
 ok("Gmail" not in ntr.channels(), "通知不再走 Gmail")
+
+# 模擬原生層直接寫 fd 1／2，以及 workflow 過濾仍保留結束碼
+import subprocess, textwrap
+child = textwrap.dedent("""
+    import os, sys
+    from dt.privacy import install_privacy_guards
+    install_privacy_guards()
+    os.write(1, b"Response Code: 200 | Event Code: 18 | Info: #P2P/v:x/PYAPI/A123456789/z | Event: Session Property modification ok\\n")
+    os.write(2, b"Response Code: 0 | Event Code: 0 | Info: host 'x' | Event: Session up\\n")
+    print("程式自己的輸出", flush=True)
+    sys.exit(7)
+""")
+p = subprocess.run([sys.executable, "-c", child], cwd=".", capture_output=True, text=True)
+ok(p.returncode == 7, "fd 過濾後仍保留結束碼")
+ok("A123456789" not in (p.stdout + p.stderr), "原生 fd 寫入不得出現身分證")
+ok("程式自己的輸出" in p.stdout, "fd 過濾後仍看得到程式輸出")
+pipe = subprocess.run(
+    f"set -o pipefail; {sys.executable} -u -c \"import os,sys; os.write(1, b'PYAPI/A123456789/x\\\\n'); print('keep-me'); sys.exit(9)\" 2>&1 | {sys.executable} -u -m dt.logfilter; exit ${{PIPESTATUS[0]}}",
+    shell=True, cwd=".", capture_output=True, text=True, executable="/bin/bash")
+ok(pipe.returncode == 9, "workflow 過濾管線保留主程式結束碼")
+ok("A123456789" not in (pipe.stdout + pipe.stderr), "workflow 過濾拿掉身分證")
+ok("keep-me" in pipe.stdout, "workflow 過濾保留程式輸出")
 print(f"全部通過：{n} 項檢查，重播 6 天共 {tot} 則通知")

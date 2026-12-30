@@ -39,7 +39,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NOTIFY_ISSUE: "1"
           NOTIFY_OWNER: ${{ github.repository_owner }}
-        run: python -m dt.run
+        run: |
+          set -o pipefail
+          python -u -m dt.run 2>&1 | python -u -m dt.logfilter
+          exit ${PIPESTATUS[0]}
       - name: 存當日紀錄
         if: always()
         run: |
