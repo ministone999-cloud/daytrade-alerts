@@ -9,11 +9,34 @@ from .source_shioaji import SNAP_FIELDS, SjSource, _get
 
 TW = ZoneInfo("Asia/Taipei")
 IDLE_SEC = 20
+SETTLE_QUIET_SEC = 12
+SETTLE_TIMEOUT_SEC = 45
 
 
 def _usage(src):
     u = src.usage_raw()
     return int(u.bytes), int(u.limit_bytes), int(getattr(u, "remaining_bytes", u.limit_bytes - u.bytes))
+
+
+def _wait_usage_stable(src, label: str):
+    """usage() 可能晚幾秒才入帳。等到連續安靜一段時間再讀。"""
+    last, limit, remain = _usage(src)
+    quiet = 0
+    t0 = time.time()
+    while time.time() - t0 < SETTLE_TIMEOUT_SEC:
+        time.sleep(2)
+        cur, limit, remain = _usage(src)
+        if cur == last:
+            quiet += 2
+            if quiet >= SETTLE_QUIET_SEC:
+                print(f"{label} 流量已穩定：已用 {cur} bytes（{cur/1e6:.2f} MB）")
+                return cur, limit, remain
+        else:
+            print(f"{label} 流量入帳 {cur - last} bytes，目前已用 {cur} bytes")
+            last = cur
+            quiet = 0
+    print(f"{label} 等待流量穩定逾時，先用目前值 {last} bytes")
+    return last, limit, remain
 
 
 def _pick_alert_contracts(src, n: int = 200) -> list:
@@ -59,27 +82,27 @@ def main() -> int:
     src = SjSource(Cfg.load(), log=lambda m: print(redact(m), flush=True))
     src.connect()
     after_login, limit, remain = _usage(src)
-    print(f"登入與商品檔後已用 {after_login/1e6:.2f} MB／上限 {limit/1e6:.0f} MB，剩餘 {remain/1e6:.2f} MB")
+    print(f"登入與商品檔後立刻讀到已用 {after_login/1e6:.2f} MB／上限 {limit/1e6:.0f} MB，剩餘 {remain/1e6:.2f} MB")
+    _wait_usage_stable(src, "登入後")
     idle_before = _idle_check(src, "量測前")
 
     contracts = _pick_alert_contracts(src, 200)
     print(f"200 檔樣本 {len(contracts)} 檔")
     poll_stats = []
     for i in (1, 2):
-        b0, _, _ = _usage(src)
+        b0, _, _ = _wait_usage_stable(src, f"200 檔第 {i} 次前")
         t0 = time.time()
         got = _snap_n(src, contracts)
         sec = time.time() - t0
-        b1, _, _ = _usage(src)
+        b1, _, _ = _wait_usage_stable(src, f"200 檔第 {i} 次後")
         used = b1 - b0
         poll_stats.append(used)
         print(f"200 檔快照第 {i} 次：{got} 筆，{sec:.2f} 秒，流量 {used} bytes（{used/1e6:.4f} MB）")
-        time.sleep(1)
 
     t0 = time.time()
     n = src.prepare_quote_universe()
     prep_sec = time.time() - t0
-    after_prep, _, _ = _usage(src)
+    after_prep, _, _ = _wait_usage_stable(src, "全市場商品檔後")
     print(f"全市場商品檔 {n} 檔，準備 {prep_sec:.2f} 秒；準備後已用 {after_prep/1e6:.2f} MB")
     etf_codes = [c for c in src.quote_contracts if kind_of(c) == "ETF"]
     print(f"其中 ETF {len(etf_codes)} 檔")
@@ -87,17 +110,16 @@ def main() -> int:
     today = dt.datetime.now(TW).date()
     market_stats = []
     for i in (1, 2):
-        b0, _, _ = _usage(src)
+        b0, _, _ = _wait_usage_stable(src, f"全市場第 {i} 次前")
         t1 = time.time()
         rows, indices = src.poll_market_quotes(today)
         snap_sec = time.time() - t1
-        b1, _, _ = _usage(src)
+        b1, _, _ = _wait_usage_stable(src, f"全市場第 {i} 次後")
         used = b1 - b0
         market_stats.append(used)
         named = sum(1 for r in rows if r.get("名稱"))
         etf_rows = sum(1 for r in rows if r.get("種類") == "ETF")
         print(f"全市場快照第 {i} 次：{len(rows)} 檔，ETF {etf_rows} 檔，有名稱 {named} 檔，指數 {len(indices)} 檔，{snap_sec:.2f} 秒，流量 {used} bytes（{used/1e6:.4f} MB）")
-        time.sleep(1)
 
     idle_after = _idle_check(src, "量測後")
     end_used, limit, remain = _usage(src)
