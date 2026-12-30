@@ -50,12 +50,10 @@ class SjSource:
         if not key or not sec:
             raise RuntimeError("找不到 SJ_API_KEY／SJ_SECRET_KEY（要先存到 GitHub Secrets）")
         self.api = sj.Shioaji(simulation=False)
-        with capture_stdio() as (out, err):
+        with capture_stdio():
             # subscribe_trade=False：不訂委託回報。不下單、不啟用 CA。
+            # 原生層仍可能直接寫 fd 1／2，由 install_fd_redactor 與 workflow 過濾處理。
             self.api.login(api_key=key, secret_key=sec, subscribe_trade=False)
-        captured = redact((out.getvalue() or "") + (err.getvalue() or "")).strip()
-        if captured:
-            self._log("登入過程套件輸出（已遮蔽個資）：\n" + captured)
         try:
             self.api.fetch_contracts(contract_download=True)
         except Exception as ex:
@@ -168,8 +166,8 @@ class SjSource:
                                 self.last_daily_sample = {
                                     "date": d.isoformat(), "code": str(code),
                                     "close": C[i], "volume": vol, "amount": A[i],
-                                    "amount_over_close_vol_1000": (
-                                        (float(A[i]) / (float(C[i]) * float(vol) * 1000))
+                                    "amount_over_close_vol": (
+                                        (float(A[i]) / (float(C[i]) * float(vol)))
                                         if C[i] and vol else None),
                                 }
                                 if str(code) == "2330":
@@ -306,7 +304,10 @@ def ts_as_taipei_naive(ts) -> Optional[dt.datetime]:
 
 
 def _same_day(ts, today: dt.date) -> bool:
-    """快照 ts 是奈秒。官方範例把台北 14:30 編成 UTC 14:30，所以用 UTC 日曆日＝台北交易日。"""
+    """快照 ts 是奈秒。官方範例把台北 14:30 編成 UTC 14:30，所以用 UTC 日曆日＝台北交易日。
+
+    盤後定價的 14:30 仍算今天。盤中主程式 13:26 就停，不會把 14:30 當成新的交易時段。
+    """
     wall = ts_as_taipei_naive(ts)
     if wall is None:
         return True

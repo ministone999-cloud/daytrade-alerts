@@ -6,7 +6,7 @@ import datetime as dt, os, traceback
 from zoneinfo import ZoneInfo
 from .config import Cfg
 from .notify import Notifier
-from .privacy import install_redacting_stdio, redact
+from .privacy import install_privacy_guards, redact
 
 TW = ZoneInfo("Asia/Taipei")
 lines = []
@@ -20,7 +20,7 @@ def out(ok, name, detail=""):
 
 
 def main() -> int:
-    install_redacting_stdio()
+    install_privacy_guards()
     cfg = Cfg.load()
     today = dt.datetime.now(TW).date()
     fail = 0
@@ -59,11 +59,18 @@ def main() -> int:
         syms = src.build_universe(today)
         top = list(syms.values())[:3]
         sample = src.last_daily_sample or {}
-        ratio = sample.get("amount_over_close_vol_1000")
-        ratio_s = "N/A" if ratio is None else f"{ratio:.4f}（接近 1 代表 Amount 單位是元）"
+        ratio = sample.get("amount_over_close_vol")
+        ratio_s = "N/A" if ratio is None else f"{ratio:.4f}（接近 1 代表 Volume 是股、Amount 是元）"
+        lots = None
+        try:
+            if sample.get("close") and sample.get("amount"):
+                lots = float(sample["amount"]) / (float(sample["close"]) * 1000)
+        except Exception:
+            lots = None
         out(None, "daily_quotes 單位診斷",
             f"{sample.get('date')} {sample.get('code')} 收 {sample.get('close')} 量 {sample.get('volume')} "
-            f"額 {sample.get('amount')}；Amount/(收盤×量×1000)={ratio_s}")
+            f"額 {sample.get('amount')}；Amount/(收盤×量)={ratio_s}"
+            + (f"；以金額估算約 {lots:,.0f} 張" if lots is not None else ""))
         out(len(syms) > 20, "日線＋觀察池", f"{len(syms)} 檔，成交額前三：" + "、".join(f"{s.code}{s.name}（昨日成交 {s.prev_amount/1e8:.0f} 億、約 {s.prev_lots:,.0f} 張）" for s in top))
         fail += len(syms) <= 20
     except Exception as ex:
@@ -80,13 +87,18 @@ def main() -> int:
                 implied = float(one["total_amount"]) / (float(one["total_volume"]) * 1000)
         except Exception:
             implied = None
+        after_close = bool(wall and wall.hour == 14 and wall.minute >= 30)
         out(None, "快照時間",
-            f"{fresh}/{len(snaps)} 檔的最後成交是今天（盤中測才會是今天；收盤後或假日測，這裡是 0 也正常）；"
-            f"ts 範例 {one.get('ts')} → 視為台北牆上時間 {wall}")
+            f"{fresh}/{len(snaps)} 檔的最後成交日期是今天。"
+            f"收盤後常見停在當天 14:30 盤後定價，日期仍是今天，所以這裡通常不是 0；"
+            f"只有假日或快照還停在前一個交易日才會偏低。"
+            f"ts 範例 {one.get('ts')} → 視為台北牆上時間 {wall}"
+            + ("（盤後定價時段）" if after_close else ""))
         out(len(snaps) > 0, "即時快照",
             f"{len(snaps)} 檔；例：{one.get('code')} 價 {one.get('close')} 均價 {one.get('average_price')} "
             f"累計量 {one.get('total_volume')} 累計金額 {one.get('total_amount')}；"
-            f"total_amount/(量×1000)={None if implied is None else round(implied, 4)}（應接近均價，代表金額單位是元）")
+            f"total_amount/(量×1000)={None if implied is None else round(implied, 4)}"
+            f"（快照累計量單位是張，應接近均價，代表金額單位是元）")
         out(bool(idx and idx.get('close')), "指數快照",
             f"加權 {idx.get('close') if idx else None}、櫃買 {otc.get('close') if otc else None}")
         fail += len(snaps) == 0
@@ -116,7 +128,7 @@ def _done(code: int) -> int:
     summ = os.environ.get("GITHUB_STEP_SUMMARY")
     if summ:
         with open(summ, "a", encoding="utf-8") as f:
-            f.write("## 連線測試結果\n\n" + "\n".join(f"- {x}" for x in lines) + "\n")
+            f.write("## 連線測試結果\n\n" + "\n".join(f"- {redact(x)}" for x in lines) + "\n")
     print("\n結果：" + ("全部必要項目通過 ✅" if code == 0 else "有項目沒過 ❌（把上面這段貼出來即可，內容已不含金鑰與帳號）"))
     return code
 
