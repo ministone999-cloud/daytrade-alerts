@@ -65,12 +65,15 @@ class LivePusher:
         except Exception as ex:
             self.log(f"看板分支準備失敗（提醒照常，只是網頁不會更新）：{redact(getattr(ex, 'stderr', ex))}")
 
-    def push(self, data: dict):
+    def push(self, data: dict, quotes: dict | None = None):
         if not self.ready:
             return
         try:
             with open(os.path.join(self.dir, "live.json"), "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False)
+            if quotes is not None:
+                with open(os.path.join(self.dir, "quotes.json"), "w", encoding="utf-8") as f:
+                    json.dump(quotes, f, ensure_ascii=False)
             self._git("add", "-A", cwd=self.dir)
             has_head = self._git("rev-parse", "--verify", "-q", "HEAD", cwd=self.dir, check=False).returncode == 0
             self._git("commit", "-q", *(["--amend"] if has_head else []), "-m", "live", cwd=self.dir)

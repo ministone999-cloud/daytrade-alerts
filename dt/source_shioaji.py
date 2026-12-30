@@ -10,7 +10,7 @@ from .config import Cfg, hm
 from .privacy import capture_stdio, redact
 
 SNAP_FIELDS = ("code", "open", "high", "low", "close", "average_price", "total_volume", "total_amount",
-               "buy_price", "sell_price", "yesterday_volume", "ts")
+               "buy_price", "sell_price", "yesterday_volume", "change_rate", "ts")
 
 # Shioaji 1.7 起指數改用交易所代碼：加權 IX0001、櫃買 IX0043。舊碼 001／101 已失效。
 IDX_TSE = "IX0001"
@@ -39,6 +39,7 @@ class SjSource:
         self.idx_otc = None
         self.calls = 0
         self.last_daily_sample = None  # 給連線測試看單位，不含個資
+        self.quote_contracts: dict = {}  # code → (contract, name, kind)
 
     def _log(self, msg: str):
         self.log(redact(msg))
@@ -102,6 +103,9 @@ class SjSource:
         except Exception as ex:
             return f"流量查詢失敗：{redact(ex)}"
 
+    def usage_raw(self):
+        return self.api.usage()
+
     def contract_counts(self) -> dict:
         out = {}
         for exch in ("TSE", "OTC"):
@@ -134,6 +138,64 @@ class SjSource:
                         info = c
                 out[code] = (info, exch)
         return out
+
+    def prepare_quote_universe(self) -> int:
+        """全市場普通股與 ETF。失敗時清空，不影響提醒觀察池。"""
+        from .quotes import is_quote_code, kind_of
+        out = {}
+        for exch in ("TSE", "OTC"):
+            try:
+                grp = list(self._group("Stocks", exch))
+            except Exception as ex:
+                self._log(f"報價存檔讀不到 {exch} 商品檔：{ex}")
+                continue
+            for c in grp:
+                code = str(_get(c, "code", ""))
+                if not is_quote_code(code):
+                    continue
+                name = str(_get(c, "name", "") or "")
+                if not name:
+                    try:
+                        info = self.api.contracts.info(c)
+                        name = str(_get(info, "name", "") or "")
+                    except Exception:
+                        pass
+                out[code] = (c, name, kind_of(code))
+        self.quote_contracts = out
+        self._log(f"報價存檔商品 {len(out)} 檔（普通股與 ETF）")
+        return len(out)
+
+    def poll_market_quotes(self, today: Optional[dt.date] = None):
+        """全市場快照。單次最多 450 檔，低於官方上限 500。"""
+        from .quotes import SNAP_BATCH, SNAP_TIMEOUT_MS, row_from_snap
+        items = list(self.quote_contracts.items())
+        extra = []
+        if self.idx_tse is not None:
+            extra.append((IDX_TSE, self.idx_tse, "加權", "指數"))
+        if self.idx_otc is not None:
+            extra.append((IDX_OTC, self.idx_otc, "櫃買", "指數"))
+        packed = [(code, c, name, kind) for code, (c, name, kind) in items] + extra
+        rows, indices = [], {}
+        for i in range(0, len(packed), SNAP_BATCH):
+            chunk = packed[i:i + SNAP_BATCH]
+            res = self.api.snapshots([x[1] for x in chunk], timeout=SNAP_TIMEOUT_MS)
+            self.calls += 1
+            by_code = {str(_get(r, "code", "")): r for r in res}
+            for code, _c, name, kind in chunk:
+                r = by_code.get(code)
+                if r is None:
+                    continue
+                d = {k: _get(r, k) for k in SNAP_FIELDS}
+                if today is not None and not _same_day(d.get("ts"), today):
+                    continue
+                row = row_from_snap(code, name, d, kind)
+                if kind == "指數":
+                    indices[name] = row
+                else:
+                    rows.append(row)
+            time.sleep(0.25)          # 全市場分批，避免跟提醒搶每 10 秒 50 次的查詢額度
+        rows.sort(key=lambda x: x["代號"])
+        return rows, indices
 
     # ── 日線：往回抓 n 個交易日 ──
     def daily(self, today: dt.date, n: int = 21) -> dict:

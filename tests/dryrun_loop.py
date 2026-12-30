@@ -29,15 +29,31 @@ class FakeSrc:
         return 0
     def usage(self): return "假流量"
     def logout(self): pass
+    def prepare_quote_universe(self): return 2
+    def poll_quotes(self, today=None):
+        rows = [{"代號": "2330", "名稱": "台積電", "現價": 100, "開": 99, "高": 101, "低": 98,
+                 "漲跌幅": 1.0, "均價": 99.5, "累計量": 10, "累計金額": 1000000, "種類": "股票"},
+                {"代號": "0050", "名稱": "元大台灣50", "現價": 50, "開": 50, "高": 51, "低": 49,
+                 "漲跌幅": 0.2, "均價": 50.1, "累計量": 8, "累計金額": 400000, "種類": "ETF"}]
+        indices = {"加權": {"代號": "IX0001", "名稱": "加權", "現價": 20000, "種類": "指數"},
+                   "櫃買": {"代號": "IX0043", "名稱": "櫃買", "現價": 250, "種類": "指數"}}
+        return rows, indices
+    def usage_raw(self):
+        class U:
+            remaining_bytes = 400_000_000
+            limit_bytes = 500_000_000
+        return U()
 
-for d in ("data/alerts", "data/daily"):
+for d in ("data/alerts", "data/daily", "data/quotes"):
     shutil.rmtree(d, ignore_errors=True)
 keep = open("data/history.json").read()
 rc = run.main(src=FakeSrc(), clock=clock, sleep=sleep)
 d = json.load(open("data/alerts/2026-12-31.json", encoding="utf-8"))
 print("rc", rc, "| 結束時間", now[0].strftime("%H:%M:%S"), "| final", d.get("final"), "| alerts", len(d["alerts"]))
+qpath = "data/quotes/2026-12-31.json"
+print("quotes", os.path.exists(qpath), "| close_phase", json.load(open(qpath, encoding="utf-8")).get("phase") if os.path.exists(qpath) else None)
 print(open("data/daily/2026-12-31.md", encoding="utf-8").read())
 rc2 = run.main(src=FakeSrc(), clock=clock, sleep=sleep)
 print("再跑一次 rc", rc2)
 open("data/history.json", "w").write(keep)
-shutil.rmtree("data/alerts", ignore_errors=True); shutil.rmtree("data/daily", ignore_errors=True)
+shutil.rmtree("data/alerts", ignore_errors=True); shutil.rmtree("data/daily", ignore_errors=True); shutil.rmtree("data/quotes", ignore_errors=True)
