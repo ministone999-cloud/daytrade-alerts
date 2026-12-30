@@ -7,9 +7,9 @@ TW = timezone(timedelta(hours=8))
 
 # 提醒輪詢優先：剩餘流量低於保留額就不做全市場快照。
 RESERVE_BYTES = 180_000_000
-# 單次全市場快照的保守估計，用來判斷這次抓完後是否仍高於保留額。
-EST_DUMP_BYTES = 2_500_000
-QUOTES_EVERY_SEC = 120
+# 實測一次全市場快照約 7.1 MB。每 2 分鐘抓整天會超過每日約 500 MB 上限，所以改成每 10 分鐘。
+EST_DUMP_BYTES = 8_000_000
+QUOTES_EVERY_SEC = 600
 SNAP_BATCH = 450
 SNAP_TIMEOUT_MS = 8000
 QUOTES_BUDGET_SEC = 12
