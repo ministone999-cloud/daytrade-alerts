@@ -1,0 +1,29 @@
+name: 連線測試
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: 測試永豐連線與 GitHub Issue 通知（不下單、不印帳號）
+        env:
+          TZ: Asia/Taipei
+          SJ_API_KEY: ${{ secrets.SJ_API_KEY }}
+          SJ_SECRET_KEY: ${{ secrets.SJ_SECRET_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTIFY_ISSUE: "1"
+          NOTIFY_OWNER: ${{ github.repository_owner }}
+        run: python -m dt.conntest

@@ -1,0 +1,6 @@
+_live/
+__pycache__/
+*.pyc
+tests/_preview_live.json
+.env
+shioaji.log
