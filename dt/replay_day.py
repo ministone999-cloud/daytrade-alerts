@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import sys
 import time
@@ -211,18 +212,24 @@ def universe_asof(trad: dict, hist: dict, bad: set, cfg: Cfg, day: str) -> dict:
         if not h or code in bad:
             continue
         last = h[-1]
+        try:
+            last_c = float(last["c"])
+        except Exception:
+            continue
+        if not math.isfinite(last_c) or last_c <= 0:
+            continue
         prev_amt = last["amt"]
         avg5 = sum(x["amt"] for x in h[-5:]) / len(h[-5:])
-        lots = prev_amt / (last["c"] * 1000) if last["c"] else 0
+        lots = prev_amt / (last_c * 1000) if last_c else 0
         if lots < cfg.prev_lots_min:
             continue
         if exch == "OTC":
-            rng = (last["h"] - last["l"]) / last["c"]
+            rng = (last["h"] - last["l"]) / last_c
             if prev_amt < cfg.otc_amount_min or rng < cfg.otc_range_min:
                 continue
         elif max(prev_amt, avg5) < cfg.prev_amount_min:
             continue
-        ref = float(last["c"])
+        ref = last_c
         up, dn = limit_pair(ref)
         name = ""
         try:
@@ -235,7 +242,7 @@ def universe_asof(trad: dict, hist: dict, bad: set, cfg: Cfg, day: str) -> dict:
         s.ma5 = round(sum(x["c"] for x in h[-5:]) / len(h[-5:]), 2)
         s.ma20 = round(sum(x["c"] for x in h[-20:]) / 20, 2) if len(h) >= 20 else 0.0
         trs = [max(b["h"] - b["l"], abs(b["h"] - a["c"]), abs(b["l"] - a["c"])) for a, b in zip(h[:-1], h[1:])][-14:]
-        s.atr_pct = (sum(trs) / len(trs) / last["c"]) if trs else None
+        s.atr_pct = (sum(trs) / len(trs) / last_c) if trs else None
         s.prev_amount, s.avg5_amount, s.prev_lots = prev_amt, avg5, lots
         cand.append(s)
     cand.sort(key=lambda x: -x.prev_amount)
@@ -268,9 +275,13 @@ def fetch_daily_until(src: SjSource, last_inclusive: dt.date, n: int = 45) -> tu
                 dates.append(d.isoformat())
                 O, H, L, C, A = list(q.Open), list(q.High), list(q.Low), list(q.Close), list(q.Amount)
                 for i, code in enumerate(codes):
-                    if C[i] and H[i] and L[i]:
+                    try:
+                        close = float(C[i])
+                    except Exception:
+                        continue
+                    if close and H[i] and L[i] and math.isfinite(close) and close > 0:
                         rows.setdefault(str(code), []).append(
-                            {"d": d.isoformat(), "o": O[i], "h": H[i], "l": L[i], "c": C[i], "amt": float(A[i] or 0)})
+                            {"d": d.isoformat(), "o": O[i], "h": H[i], "l": L[i], "c": close, "amt": float(A[i] or 0)})
         d -= dt.timedelta(days=1)
     for v in rows.values():
         v.reverse()
