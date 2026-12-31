@@ -84,6 +84,19 @@ const num=(x,d=2)=>x==null?"N/A":Number(x).toFixed(d);
 const money=x=>x==null?"—":((x>0?"+":"")+Math.round(x).toLocaleString());
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 function pnlClass(x){return x>0?"up":x<0?"dn":""}
+function holdNet(a){
+  if(!a||a.status!=="持有"||a.price==null||a.entry==null||a.cost_est==null) return null;
+  const sign=a.side==="空"?-1:1;
+  return Math.round((Number(a.price)-Number(a.entry))*1000*sign-Number(a.cost_est));
+}
+function holdLine(a){
+  if(!a||!a.notify) return "";
+  const n=holdNet(a); if(n==null) return "";
+  return `<div class="st">目前淨 <b class="${pnlClass(n)}">${money(n)}</b> 元（估）</div>`;
+}
+function holdSum(rows){
+  return rows.filter(a=>a.notify&&a.status==="持有").reduce((s,a)=>s+(holdNet(a)||0),0);
+}
 function rbar(r){const p=Math.max(0,Math.min(100,(r+1)/2.5*100));
   return `<div class="rbar"><i style="left:${p}%"></i></div><div class="rlab"><span>-1R 停損</span><span class="${pnlClass(r)}">${r>0?"+":""}${num(r)}R</span><span>+1.5R 停利</span></div>`}
 function statusLine(a){
@@ -107,11 +120,13 @@ function oneDetail(a){
   ${(a.warns||[]).map(x=>`<div class="why warn">留意：${esc(x)}</div>`).join("")}
   ${(a.notes||[]).map(x=>`<div class="why warn">警示：${esc(x)}</div>`).join("")}
   <div class="why">${statusLine(a)}${a.status==="已出場"?`（進 ${a.entry} → 出 ${a.exit}，毛 ${money(a.gross)}、成本 ${a.cost}）`:""}</div>
+  ${holdLine(a)}
   <div class="st">${esc(a.winrate)}</div></div></div></div>`}
 function cell(group){
   const a=group[0], key=a.code+a.side+a.section, isOpen=open.has(key);
   const tags=[...new Set(group.flatMap(x=>x.tags||[x.kind]))];
   const ok=group.some(x=>x.verdict==="可提醒"), live=group.find(x=>x.status==="持有")||a;
+  const held=group.find(x=>x.status==="持有"&&x.notify)||live;
   const dir=(live.price??a.entry)-(a.ref||a.entry);
   return `<div class="cell ${isOpen?"open":""}" data-key="${key}">
   <div class="top"><div class="nm">${esc(a.name)}<span>${a.code}</span></div>
@@ -120,6 +135,7 @@ function cell(group){
   <div class="px ${pnlClass(dir)}">${live.price??a.entry}<span style="font-size:13px;font-weight:600;margin-left:6px">${a.ref?pct(dir/a.ref):""}</span></div>
   ${live.status!=="失效"&&live.stop_amt?rbar(live.r_now||0):""}
   <div class="st">${statusLine(live)}</div>
+  ${holdLine(held)}
   ${!ok&&a.blocked?.length?`<div class="st">擋下：${esc(a.blocked[0])}</div>`:""}
   <div class="detail">${isOpen?group.map(oneDetail).join(""):""}</div></div>`}
 function section(id,title,hint,list){
@@ -128,9 +144,10 @@ function section(id,title,hint,list){
   const lim=limits[id]||24, shown=arr.slice(0,lim);
   return `<h2>${title}<small>${arr.length} 檔｜${hint}</small></h2>`+
    (arr.length?`<div class="grid">${shown.map(cell).join("")}</div>${arr.length>lim?`<button class="more" data-more="${id}">再看 ${arr.length-lim} 檔</button>`:""}`:`<div class="empty">目前沒有</div>`)}
-function tile(k,s,d){const wr=s["勝率"]==null?"—":Math.round(s["勝率"]*100)+"%";
+function tile(k,s,d,hold){const wr=s["勝率"]==null?"—":Math.round(s["勝率"]*100)+"%";
+  const extra=hold==null?"":`<br>含持有中估計：今日合計 <b class="${pnlClass(s["淨損益"]+hold)}">${money(s["淨損益"]+hold)}</b> 元`;
   return `<div class="tile"><div class="k">${k}</div><div class="v ${pnlClass(s["淨損益"])}">${money(s["淨損益"])}</div>
-  <div class="d">${s["提醒數"]} 筆・賺 ${s["賺"]} 賠 ${s["賠"]}・勝率 ${wr}<br>${d}</div></div>`}
+  <div class="d">${s["提醒數"]} 筆・賺 ${s["賺"]} 賠 ${s["賠"]}・勝率 ${wr}<br>${d}${extra}</div></div>`}
 let last=null;
 function render(d){
   last=d;
@@ -144,12 +161,14 @@ function render(d){
    ${r.flips.length?`<span class="sub">翻邊：${r.flips.map(f=>f[0]+" 轉"+f[1]).join("、")}</span>`:""}
    ${r.warn.map(w=>`<span class="pill warn">${esc(w)}</span>`).join("")}
    <span class="sub">${r.side==="偏多"?"只推做多提醒，做空降觀察":r.side==="偏空"?"只推做空提醒，做多降觀察":"情境不明，先空手"}</span>`;
-  const s=d.summary;
+  const s=d.summary, al=d.alerts;
+  const acctIds=new Set(s["帳戶模擬"].ids||[]);
+  const acctHold=holdSum(al.filter(a=>acctIds.has(a.id)));
+  const strictHold=holdSum(al.filter(a=>a.notify));
   document.getElementById("tiles").innerHTML=
-    tile("帳戶模擬（元）",s["帳戶模擬"],`最多 ${d.risk["一天最多"]} 筆、虧 ${d.risk["單日熔斷"].toLocaleString()} 熔斷`)+
-    tile("嚴格全做（元）",s["嚴格全做"],"所有已通知的提醒各做一張")+
+    tile("帳戶模擬（元）",s["帳戶模擬"],`最多 ${d.risk["一天最多"]} 筆、虧 ${d.risk["單日熔斷"].toLocaleString()} 熔斷`,acctHold)+
+    tile("嚴格全做（元）",s["嚴格全做"],"所有已通知的提醒各做一張",strictHold)+
     tile("全部訊號含觀察（元）",s["全部訊號（含觀察）"],"沒過門檻的也算，拿來對照門檻有沒有用");
-  const al=d.alerts;
   document.getElementById("sections").innerHTML=
     section("n","已通知・鎖定區","條件全過、已推播，事後不改",al.filter(a=>a.notify||a.merged_into))+
     section("m","主訊號・觀察區","ORB／FVG／跌破今日低點／區間跌破，沒過門檻",al.filter(a=>MAIN.includes(a.kind)&&!a.notify&&!a.merged_into))+
