@@ -143,4 +143,48 @@ pipe = subprocess.run(
 ok(pipe.returncode == 9, "workflow 過濾管線保留主程式結束碼")
 ok("A123456789" not in (pipe.stdout + pipe.stderr), "workflow 過濾拿掉身分證")
 ok("keep-me" in pipe.stdout, "workflow 過濾保留程式輸出")
+# ── 全市場報價存檔與失敗隔離（不改交易規則）──
+from dt.quotes import is_quote_code, build_payload, traffic_allows, write_quotes_file, row_from_snap, quotes_interval_sec, alert_reserve_bytes
+ok(is_quote_code("2330") and is_quote_code("0050") and is_quote_code("006208"), "普通股與 ETF 代碼")
+ok(all(is_quote_code(x) for x in ("00631L", "00632R", "00679B", "00981A", "00980D")), "尾碼帶字母的 ETF 要納入")
+ok(not is_quote_code("TXF1") and not is_quote_code("03011T") and not is_quote_code("2881A"), "權證、期貨、特別股不進報價檔")
+row = row_from_snap("2330", "台積電", {"close": 100, "open": 99, "high": 101, "low": 98, "change_rate": 1.2,
+                                      "average_price": 99.5, "total_volume": 10, "total_amount": 1000}, "股票")
+ok(row["代號"] == "2330" and row["現價"] == 100 and row["累計金額"] == 1000, "報價欄位")
+payload = build_payload([row], {"加權": {"代號": "IX0001"}}, "盤中", "2026-12-30 10:00:00")
+ok(payload["updated"] == "2026-12-30 10:00:00" and payload["tz"] == "Asia/Taipei" and payload["count"] == 1, "報價檔含台北時間")
+class _U:
+    remaining_bytes = 400_000_000
+    limit_bytes = 500_000_000
+ok(Cfg.load().quotes_interval_sec == 120, "預設每 2 分鐘存一次全市場報價")
+ok(quotes_interval_sec(Cfg.load()) == 120, "間隔從 config 讀出")
+ok(alert_reserve_bytes(9 * 3600) > alert_reserve_bytes(13 * 3600), "提醒保留額隨剩餘交易時間遞減")
+ok(alert_reserve_bytes(13 * 3600 + 26 * 60) == 0, "收盤後不再保留提醒流量")
+ok(alert_reserve_bytes(9 * 3600) < 180_000_000, "開盤保留額低於先前固定的 180 MB")
+ok(alert_reserve_bytes(13 * 3600) < 20_000_000, "13:00 後只保留剩餘提醒輪詢所需流量")
+ok(traffic_allows(_U(), reserve=50_000_000)[0], "流量足夠時允許存檔")
+class _Low:
+    remaining_bytes = 50_000_000
+    limit_bytes = 500_000_000
+ok(not traffic_allows(_Low(), reserve=50_000_000)[0], "剩餘流量不足時跳過存檔")
+ok(traffic_allows(_Low(), reserve=0)[0], "收盤存檔不套用提醒保留額")
+class _NoRemain:
+    bytes = 100_000_000
+    limit_bytes = 500_000_000
+ok(traffic_allows(_NoRemain())[0], "沒有 remaining_bytes 時用上限減已用")
+with tempfile.TemporaryDirectory() as d:
+    live_dir = os.path.join(d, "live"); os.makedirs(live_dir)
+    write_quotes_file(os.path.join(live_dir, "quotes.json"), payload)
+    open(os.path.join(live_dir, "live.json"), "w", encoding="utf-8").write("{}")
+    ok(os.path.exists(os.path.join(live_dir, "quotes.json")) and os.path.exists(os.path.join(live_dir, "live.json")), "live.json 與 quotes.json 可並存")
+
+# 報價存檔失敗不得打斷整天重播
+class BoomSrc:
+    calls = 0
+    def poll_quotes(self, today=None):
+        raise RuntimeError("snapshot timeout")
+    def usage_raw(self):
+        raise RuntimeError("usage down")
+from dt.run import _safe_quotes
+ok(_safe_quotes(BoomSrc(), None, "盤中", lambda *_: None) is None, "報價失敗回 None，不往外丟")
 print(f"全部通過：{n} 項檢查，重播 6 天共 {tot} 則通知")

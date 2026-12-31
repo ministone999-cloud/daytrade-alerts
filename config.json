@@ -7,6 +7,7 @@
   "fee_discount": 0.28,
   "universe_size": 200,
   "poll_sec": 15,
+  "quotes_interval_sec": 120,
   "orb_stop": "level",
   "notify_observe": false
 }
